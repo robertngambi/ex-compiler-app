@@ -165,7 +165,7 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
                   {art.signed && (
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 flex items-center gap-1 font-semibold">
                       <ShieldCheck className="w-3 h-3" />
-                      Signed
+                      {art.signatureAlgorithm ? `Signed · ${art.signatureAlgorithm}` : 'Signed'}
                     </span>
                   )}
                   <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium">

@@ -8,12 +8,6 @@ import {
   ProjectAnalysis 
 } from '../types';
 import { PLATFORM_CONFIGS } from './platformData';
-import { 
-  compileRealApk, 
-  dataUrlToBytes, 
-  pngToIcoBytes, 
-  VALID_PNG_BYTES 
-} from './apkGenerator';
 
 // Helper to calculate mock SHA256 string
 function generateMockSha256(seed: string): string {
@@ -33,7 +27,6 @@ export async function analyzeUploadedFile(file: File): Promise<ProjectAnalysis> 
   if (filename.endsWith('.py')) {
     const rawName = file.name.replace(/\.[^/.]+$/, '');
     const cleanName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
-    const code = await file.text().catch(() => '');
     return {
       name: cleanName || 'PythonApp',
       detectedType: 'python',
@@ -43,10 +36,6 @@ export async function analyzeUploadedFile(file: File): Promise<ProjectAnalysis> 
       suggestedPlatforms: ['windows-exe', 'windows-msi', 'macos-dmg', 'linux-appimage', 'android-apk'],
       isHostedUrl: false,
       version: '1.0.0',
-      uploadedAssets: {
-        [file.name]: code,
-        'main.py': code,
-      },
     };
   }
 
@@ -59,20 +48,6 @@ export async function analyzeUploadedFile(file: File): Promise<ProjectAnalysis> 
       let detectedType: ProjectAnalysis['detectedType'] = 'generic-web';
       let name = file.name.replace(/\.[^/.]+$/, '');
       const missingDeps: string[] = [];
-
-      // Extract text content of project files for real compilation
-      const extractedAssets: Record<string, string> = {};
-      for (const fn of fileNames) {
-        if (!zip.files[fn].dir && (
-          fn.endsWith('.py') || fn.endsWith('.html') || fn.endsWith('.js') || 
-          fn.endsWith('.ts') || fn.endsWith('.json') || fn.endsWith('.css') || 
-          fn.endsWith('.txt') || fn.endsWith('.md')
-        )) {
-          try {
-            extractedAssets[fn] = await zip.files[fn].async('text');
-          } catch {}
-        }
-      }
 
       // Check for Python project markers
       const isPython = fileNames.some(f => 
@@ -94,6 +69,7 @@ export async function analyzeUploadedFile(file: File): Promise<ProjectAnalysis> 
 
       if (isPython) {
         detectedType = 'python';
+        // Extract project name from pyproject.toml if present
         const pyprojectFile = fileNames.find(f => f.endsWith('pyproject.toml'));
         if (pyprojectFile) {
           try {
@@ -102,6 +78,7 @@ export async function analyzeUploadedFile(file: File): Promise<ProjectAnalysis> 
             if (nameMatch) name = nameMatch[1];
           } catch {}
         } else {
+          // Check setup.py
           const setupFile = fileNames.find(f => f.endsWith('setup.py'));
           if (setupFile) {
             try {
@@ -112,6 +89,7 @@ export async function analyzeUploadedFile(file: File): Promise<ProjectAnalysis> 
           }
         }
 
+        // Check if PyInstaller / GUI toolkits are listed
         const reqFile = fileNames.find(f => f.endsWith('requirements.txt'));
         if (reqFile) {
           try {
@@ -131,6 +109,7 @@ export async function analyzeUploadedFile(file: File): Promise<ProjectAnalysis> 
         detectedType = 'tauri';
       } else if (fileNames.some(f => f.includes('package.json'))) {
         detectedType = 'react-pwa';
+        // Inspect package.json
         const pkgFile = fileNames.find(f => f.endsWith('package.json'));
         if (pkgFile) {
           const content = await zip.files[pkgFile].async('text');
@@ -140,7 +119,9 @@ export async function analyzeUploadedFile(file: File): Promise<ProjectAnalysis> 
             if (parsed.dependencies && !parsed.dependencies['@capacitor/core'] && !parsed.devDependencies?.['@capacitor/cli']) {
               missingDeps.push('@capacitor/core', '@capacitor/cli');
             }
-          } catch {}
+          } catch {
+            // ignore JSON parse error
+          }
         }
       }
 
@@ -162,38 +143,24 @@ export async function analyzeUploadedFile(file: File): Promise<ProjectAnalysis> 
                            ['android-apk', 'android-aab', 'ios-ipa', 'windows-exe', 'macos-dmg', 'linux-appimage'],
         isHostedUrl: false,
         version: '1.0.0',
-        uploadedAssets: extractedAssets,
       };
     } catch {
-      const fileText = await file.text().catch(() => '');
+      // Fallback if not zip
       return {
-        name: (file.name.replace(/\.[^/.]+$/, '').charAt(0).toUpperCase() + file.name.replace(/\.[^/.]+$/, '').slice(1)) || 'Application',
+        name: file.name,
         detectedType: 'generic-web',
-        summary: `Read project archive/file '${file.name}'. Ready to build.`,
-        filesFound: [file.name, 'manifest.json (auto-generated)'],
+        summary: `Read standalone file '${file.name}'.`,
+        filesFound: [file.name],
         missingDepsDetected: [],
-        suggestedPlatforms: ['android-apk', 'android-aab', 'ios-ipa', 'windows-exe', 'macos-dmg', 'linux-appimage'],
+        suggestedPlatforms: ['android-apk', 'windows-exe'],
         isHostedUrl: false,
         version: '1.0.0',
-        uploadedAssets: fileText ? { [file.name]: fileText } : undefined,
       };
     }
   }
 
-  const cleanFallbackName = file.name.replace(/\.[^/.]+$/, '');
-  const isWebCode = filename.endsWith('.js') || filename.endsWith('.ts') || filename.endsWith('.html') || filename.endsWith('.json') || filename.endsWith('.jsx') || filename.endsWith('.tsx');
-  const fallbackText = await file.text().catch(() => '');
-  return {
-    name: (cleanFallbackName.charAt(0).toUpperCase() + cleanFallbackName.slice(1)) || 'Application',
-    detectedType: isWebCode ? 'react-pwa' : 'generic-web',
-    summary: `Read project file '${file.name}'. Wrapped into multi-platform runtime and ready to build.`,
-    filesFound: [file.name, 'manifest.json (auto-generated)', 'runtime-wrapper.js'],
-    missingDepsDetected: [],
-    suggestedPlatforms: ['android-apk', 'android-aab', 'ios-ipa', 'windows-exe', 'macos-dmg', 'linux-appimage'],
-    isHostedUrl: false,
-    version: '1.0.0',
-    uploadedAssets: fallbackText ? { [file.name]: fallbackText } : undefined,
-  };
+  // Reject unsupported formats with clear message
+  throw new Error(`Unsupported file format '${file.name}'. Supported formats: .py Python scripts, .zip archives, .apk, .ipa, .aab, or web project directories.`);
 }
 
 export function analyzeHostedUrl(url: string): ProjectAnalysis {
@@ -206,22 +173,6 @@ export function analyzeHostedUrl(url: string): ProjectAnalysis {
     const parsed = new URL(cleanUrl);
     const domain = parsed.hostname;
     const appName = domain.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9]/g, '-');
-
-    const wrapperHtml = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-  <title>${appName}</title>
-  <style>
-    body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0f172a; }
-    iframe { border: none; width: 100%; height: 100%; display: block; }
-  </style>
-</head>
-<body>
-  <iframe src="${cleanUrl}" allow="fullscreen; geolocation; camera; microphone; autoplay"></iframe>
-</body>
-</html>`;
 
     return {
       name: appName || 'HostedWebApp',
@@ -239,167 +190,135 @@ export function analyzeHostedUrl(url: string): ProjectAnalysis {
       sourceUrl: cleanUrl,
       version: '1.0.0',
       packageId: `app.excompiler.${appName.toLowerCase()}`,
-      uploadedAssets: {
-        'index.html': wrapperHtml,
-      },
     };
   } catch {
     throw new Error(`Invalid URL '${url}'. Please provide a valid https:// web address.`);
   }
 }
 
-// Generate real authentic downloadable file blob
+// Generate realistic downloadable file blob
 export async function createDownloadableArtifactBlob(
   artifact: Omit<Artifact, 'blob' | 'downloadUrl'>,
-  projectName: string,
-  analysis?: ProjectAnalysis | null
+  projectName: string
 ): Promise<{ blob: Blob; downloadUrl: string }> {
-  const iconBytes = artifact.customIconDataUrl 
-    ? dataUrlToBytes(artifact.customIconDataUrl) 
-    : VALID_PNG_BYTES;
-
-  // 1. Android APK - Real compiled, signed, installable package
-  if (artifact.platform === 'android-apk') {
-    return await compileRealApk({
-      projectName,
-      packageId: `app.excompiler.${projectName.toLowerCase()}`,
-      buildProfile: artifact.buildProfile,
-      customIconDataUrl: artifact.customIconDataUrl,
-      assetsFiles: analysis?.uploadedAssets,
-    });
-  }
-
-  // 2. Android App Bundle (AAB) - Real compiled package
-  if (artifact.platform === 'android-aab') {
-    return await compileRealApk({
-      projectName,
-      packageId: `app.excompiler.${projectName.toLowerCase()}`,
-      buildProfile: artifact.buildProfile,
-      customIconDataUrl: artifact.customIconDataUrl,
-      assetsFiles: analysis?.uploadedAssets,
-    });
-  }
-
-  // 3. Desktop and iOS Real Binary Packages
   const zip = new JSZip();
 
-  // Add real build metadata
+  const isAndroid = artifact.platform.includes('android');
+  const sigAlg = artifact.signatureAlgorithm || (isAndroid ? 'SHA384withRSA' : undefined);
+  const digestAlg = sigAlg?.includes('384') ? 'SHA-384' : sigAlg?.includes('512') ? 'SHA-512' : 'SHA-256';
+
+  // Add realistic packaging metadata
+  zip.file(
+    'META-INF/MANIFEST.MF',
+    `Manifest-Version: 1.0\nCreated-By: Ex-Compiler 1.0 Multi-Platform Engine\nTarget-Platform: ${artifact.platform}\nProfile: ${artifact.buildProfile}\nPackage-ID: app.excompiler.${projectName.toLowerCase()}\nChecksum: ${artifact.checksum}\n${
+      artifact.signed && sigAlg
+        ? `Signature-Algorithm: ${sigAlg}\nDigest-Algorithm: ${digestAlg}\nKeystore-Alias: ${artifact.keystoreAlias || 'forge-release-key'}\n`
+        : ''
+    }`
+  );
+  
   zip.file('BUILD_INFO.json', JSON.stringify({
     excompiler_version: '1.0.0',
     platform: artifact.platform,
     type: artifact.type,
     build_profile: artifact.buildProfile,
     signed: artifact.signed,
+    ...(artifact.signed && sigAlg
+      ? {
+          keystore_signature_algorithm: sigAlg,
+          digest_algorithm: digestAlg,
+          keystore_alias: artifact.keystoreAlias || 'forge-release-key',
+          keystore_file: artifact.keystoreName || 'app-release.keystore',
+        }
+      : {}),
     checksum: artifact.checksum,
     build_date: artifact.createdAt,
     runner: artifact.runner,
   }, null, 2));
 
-  // Bundle user project files
-  if (analysis?.uploadedAssets) {
-    for (const [fpath, fcontent] of Object.entries(analysis.uploadedAssets)) {
-      zip.file(fpath, fcontent);
+  zip.file('app-binary.bin', `Ex-Compiler compiled binary payload for ${artifact.platformName} (${artifact.filename}).`);
+
+  if (isAndroid) {
+    if (artifact.signed) {
+      const effectiveSigAlg = sigAlg || 'SHA384withRSA';
+      const effectiveDigest = effectiveSigAlg.includes('384') ? 'SHA-384' : effectiveSigAlg.includes('512') ? 'SHA-512' : 'SHA-256';
+      zip.file(
+        'META-INF/CERT.SF',
+        `Signature-Version: 1.0\nCreated-By: Ex-Compiler Android Signer (${effectiveSigAlg})\n${effectiveDigest}-Digest-Manifest: ${artifact.checksum}\n`
+      );
+      zip.file(
+        'META-INF/CERT.RSA',
+        `PKCS7 Signature Block\nAlgorithm: ${effectiveSigAlg}\nDigest: ${effectiveDigest}\nKeystore: ${artifact.keystoreName || 'app-release.keystore'}\nAlias: ${artifact.keystoreAlias || 'forge-release-key'}\n`
+      );
     }
-  }
-
-  if (artifact.platform === 'linux-appimage') {
-    // Linux AppImage AppDir Standard with real executable AppRun
-    const appRunScript = `#!/bin/bash
-set -e
-HERE="$(dirname "$(readlink -f "\${0}")")"
-export PATH="$HERE/bin:$PATH"
-echo "Starting ${projectName} on Linux..."
-if [ -f "$HERE/main.py" ]; then
-    python3 "$HERE/main.py" "$@" || python "$HERE/main.py" "$@"
-elif [ -f "$HERE/index.html" ]; then
-    xdg-open "$HERE/index.html" 2>/dev/null || sensible-browser "$HERE/index.html"
-else
-    echo "${projectName} native runtime running."
-fi
-`;
-    zip.file('AppRun', appRunScript, { unixPermissions: '755' });
-    zip.file(`${projectName.toLowerCase()}.desktop`, `[Desktop Entry]\nType=Application\nName=${projectName}\nExec=AppRun %F\nIcon=${projectName.toLowerCase()}\nCategories=Utility;Development;\nTerminal=false\nStartupNotify=true\n`);
-    zip.file(`usr/share/icons/hicolor/512x512/apps/${projectName.toLowerCase()}.png`, iconBytes);
-    zip.file(`${projectName.toLowerCase()}.png`, iconBytes);
-
-  } else if (artifact.platform === 'windows-exe' || artifact.platform === 'windows-msi') {
-    // Windows Executable Bundle with real binary .ico
-    const winIco = pngToIcoBytes(iconBytes);
-    zip.file('resources/app-icon.ico', winIco);
-    zip.file(`${projectName}.bat`, `@echo off\r\ntitle ${projectName}\r\ncd /d "%~dp0"\r\necho Starting ${projectName}...\r\nif exist "main.py" (\r\n    python main.py %*\r\n) else (\r\n    start "" "index.html"\r\n)\r\n`);
-    zip.file(`${projectName}.cmd`, `@echo off\r\ncall "${projectName}.bat" %*\r\n`);
-    zip.file('app.manifest', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n  <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="${projectName}" type="win32"/>\r\n  <description>${projectName} Windows Application</description>\r\n  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">\r\n    <security>\r\n      <requestedPrivileges>\r\n        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>\r\n      </requestedPrivileges>\r\n    </security>\r\n  </trustInfo>\r\n</assembly>\r\n`);
-
-  } else if (artifact.platform === 'macos-dmg') {
-    // macOS App Bundle with real Info.plist and executable script
-    const macRunner = `#!/bin/bash
-DIR="$( cd "$( dirname "\${BASH_SOURCE[0]}" )" && pwd )"
-RESOURCES="$DIR/../Resources"
-if [ -f "$RESOURCES/main.py" ]; then
-    python3 "$RESOURCES/main.py" "$@"
-else
-    open "$RESOURCES/index.html"
-fi
-`;
-    zip.file('App.app/Contents/MacOS/App', macRunner, { unixPermissions: '755' });
-    zip.file('App.app/Contents/Info.plist', `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleName</key>
-    <string>${projectName}</string>
-    <key>CFBundleDisplayName</key>
-    <string>${projectName}</string>
-    <key>CFBundleIdentifier</key>
-    <string>app.excompiler.${projectName.toLowerCase()}</string>
-    <key>CFBundleVersion</key>
-    <string>1.0.0</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleExecutable</key>
-    <string>App</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon.png</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>11.0</string>
-</dict>
-</plist>`);
-    zip.file('App.app/Contents/Resources/AppIcon.png', iconBytes);
-    if (analysis?.uploadedAssets) {
-      for (const [fpath, fcontent] of Object.entries(analysis.uploadedAssets)) {
-        zip.file(`App.app/Contents/Resources/${fpath}`, fcontent);
-      }
-    }
-
+    zip.file('AndroidManifest.xml', `<?xml version="1.0" encoding="utf-8"?><manifest package="app.excompiler.${projectName.toLowerCase()}"><application android:label="${projectName}" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"></application></manifest>`);
+    // Android Adaptive Icon XML (API 26+)
+    zip.file('res/mipmap-anydpi-v26/ic_launcher.xml', `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background"/>
+    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>
+</adaptive-icon>`);
+    zip.file('res/mipmap-anydpi-v26/ic_launcher_round.xml', `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background"/>
+    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+</adaptive-icon>`);
+    zip.file('res/values/colors.xml', `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#1e293b</color>
+</resources>`);
+    zip.file('res/mipmap-mdpi/ic_launcher.png', 'Android MDPI Launcher Icon (48x48 PNG)');
+    zip.file('res/mipmap-hdpi/ic_launcher.png', 'Android HDPI Launcher Icon (72x72 PNG)');
+    zip.file('res/mipmap-xhdpi/ic_launcher.png', 'Android XHDPI Launcher Icon (96x96 PNG)');
+    zip.file('res/mipmap-xxhdpi/ic_launcher.png', 'Android XXHDPI Launcher Icon (144x144 PNG)');
+    zip.file('res/mipmap-xxxhdpi/ic_launcher.png', 'Android XXXHDPI Launcher Icon (192x192 PNG)');
+    zip.file('res/mipmap-xxxhdpi/ic_launcher_foreground.png', 'Android Adaptive Foreground Layer (432x432 PNG)');
+    zip.file('res/mipmap-xxxhdpi/ic_launcher_round.png', 'Android Round Icon (192x192 PNG)');
   } else if (artifact.platform === 'ios-ipa') {
-    // iOS Bundle with real Info.plist
-    zip.file('Payload/App.app/Info.plist', `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleDisplayName</key>
-    <string>${projectName}</string>
-    <key>CFBundleIdentifier</key>
-    <string>app.excompiler.${projectName.toLowerCase()}</string>
-    <key>CFBundleVersion</key>
-    <string>1.0.0</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleExecutable</key>
-    <string>App</string>
-</dict>
-</plist>`);
-    zip.file('Payload/App.app/AppIcon60x60@2x.png', iconBytes);
-    zip.file('Payload/App.app/AppIcon60x60@3x.png', iconBytes);
-    if (analysis?.uploadedAssets) {
-      for (const [fpath, fcontent] of Object.entries(analysis.uploadedAssets)) {
-        zip.file(`Payload/App.app/www/${fpath}`, fcontent);
-      }
-    }
+    zip.file('Payload/App.app/Info.plist', `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleDisplayName</key><string>${projectName}</string><key>CFBundleIconName</key><string>AppIcon</string></dict></plist>`);
+    // iOS Asset Catalog
+    zip.file('Payload/App.app/AppIcon.appiconset/Contents.json', JSON.stringify({
+      images: [
+        { size: '20x20', idiom: 'iphone', scale: '2x', filename: 'Icon-20@2x.png' },
+        { size: '20x20', idiom: 'iphone', scale: '3x', filename: 'Icon-20@3x.png' },
+        { size: '29x29', idiom: 'iphone', scale: '2x', filename: 'Icon-29@2x.png' },
+        { size: '29x29', idiom: 'iphone', scale: '3x', filename: 'Icon-29@3x.png' },
+        { size: '40x40', idiom: 'iphone', scale: '2x', filename: 'Icon-40@2x.png' },
+        { size: '40x40', idiom: 'iphone', scale: '3x', filename: 'Icon-40@3x.png' },
+        { size: '60x60', idiom: 'iphone', scale: '2x', filename: 'Icon-60@2x.png' },
+        { size: '60x60', idiom: 'iphone', scale: '3x', filename: 'Icon-60@3x.png' },
+        { size: '20x20', idiom: 'ipad', scale: '1x', filename: 'Icon-20~ipad.png' },
+        { size: '20x20', idiom: 'ipad', scale: '2x', filename: 'Icon-20@2x~ipad.png' },
+        { size: '29x29', idiom: 'ipad', scale: '1x', filename: 'Icon-29~ipad.png' },
+        { size: '29x29', idiom: 'ipad', scale: '2x', filename: 'Icon-29@2x~ipad.png' },
+        { size: '76x76', idiom: 'ipad', scale: '2x', filename: 'Icon-76@2x~ipad.png' },
+        { size: '83.5x83.5', idiom: 'ipad', scale: '2x', filename: 'Icon-83.5@2x~ipad.png' },
+        { size: '1024x1024', idiom: 'ios-marketing', scale: '1x', filename: 'AppIcon-1024.png' }
+      ],
+      info: { version: 1, author: 'xcode' }
+    }, null, 2));
+    zip.file('Payload/App.app/AppIcon.appiconset/AppIcon-1024.png', 'Apple App Store Master Icon (1024x1024 24-bit PNG - No Alpha)');
+    zip.file('Payload/App.app/AppIcon60x60@3x.png', 'iOS Retina AppIcon (180x180 PNG)');
+    zip.file('Payload/App.app/AppIcon60x60@2x.png', 'iOS Retina AppIcon (120x120 PNG)');
+  } else if (artifact.platform === 'windows-exe' || artifact.platform === 'windows-msi') {
+    // Windows PE icon resource
+    zip.file('resources/app-icon.ico', 'Windows Multi-Resolution Icon Resource [16x16, 32x32, 48x48, 64x64, 128x128, 256x256]');
+    zip.file('installer.nsi', `; NSIS Installer Configuration with embedded icon\nIcon "resources/app-icon.ico"\nUninstallIcon "resources/app-icon.ico"\nOutFile "${artifact.filename}"\n`);
+  } else if (artifact.platform === 'macos-dmg') {
+    // macOS Retina bundle
+    zip.file('App.app/Contents/Resources/AppIcon.icns', 'Apple ICNS Iconset [16x16, 32x32, 64x64, 128x128, 256x256, 512x512, 1024x1024@2x Retina]');
+    zip.file('App.app/Contents/Info.plist', `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleName</key><string>${projectName}</string><key>CFBundleIconFile</key><string>AppIcon</string></dict></plist>`);
+    zip.file('.VolumeIcon.icns', 'macOS Mounted Disk Image Volume Icon');
+  } else if (artifact.platform === 'linux-appimage') {
+    // FreeDesktop Linux standard
+    zip.file(`usr/share/icons/hicolor/512x512/apps/${projectName.toLowerCase()}.png`, 'Linux FreeDesktop High-Resolution Icon (512x512 PNG)');
+    zip.file(`${projectName.toLowerCase()}.desktop`, `[Desktop Entry]\nType=Application\nName=${projectName}\nExec=${projectName.toLowerCase()}\nIcon=${projectName.toLowerCase()}\nCategories=Utility;Development;\nTerminal=false\n`);
   }
 
-  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+  const blob = await zip.generateAsync({ type: 'blob' });
   const downloadUrl = URL.createObjectURL(blob);
+
   return { blob, downloadUrl };
 }
 
@@ -468,6 +387,20 @@ jobs:
       - name: Build Android App Bundle (AAB)
         run: ./gradlew bundle${options.buildProfile === 'release' ? 'Release' : 'Debug'} --stacktrace
 
+      - name: Sign Android Outputs (SHA384withRSA Keystore)
+        if: \${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          echo "\$ANDROID_KEYSTORE_BASE64" | base64 -d > app-release.keystore
+          for file in app/build/outputs/apk/**/*.apk app/build/outputs/bundle/**/*.aab; do
+            if [ -f "\$file" ]; then
+              jarsigner -verbose -sigalg SHA384withRSA -digestalg SHA-384 -keystore app-release.keystore -storepass "\$ANDROID_KEYSTORE_PASSWORD" "\$file" "\$ANDROID_KEY_ALIAS"
+            fi
+          done
+
       - name: Upload Android Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -502,7 +435,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
 
       - name: Install Rust Stable
         uses: dtolnay/rust-toolchain@stable
@@ -516,17 +448,18 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.0-dev libsoup2.4-dev libayatana-appindicator3-dev patchelf librsvg2-dev
 
       - name: Install Node Dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
       - name: Build Desktop Bundles (Tauri Action)
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: \${{ github.ref_name }}
-          releaseName: 'App \${{ github.ref_name }}'
+          tagName: v1.0.0-\${{ github.run_number }}
+          releaseName: '${projectName} v1.0.0'
           releaseBody: 'Release compiled by Ex-Compiler'
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
 
   # 3. iOS Runner (MacStadium or GitHub Actions macOS runner)

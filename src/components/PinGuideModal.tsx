@@ -73,17 +73,17 @@ export const PinGuideModal: React.FC<PinGuideModalProps> = ({ isOpen, onClose })
             </div>
 
             <p className="text-slate-600 dark:text-slate-400 text-[11px]">
-              Once JDK is installed, run this single command to generate your keystore:
+              Once JDK is installed, run this single command to generate your Android keystore with <code className="font-mono text-blue-600 dark:text-blue-400">SHA384withRSA</code>:
             </p>
 
             <div className="p-3 rounded-lg bg-white dark:bg-slate-900 font-mono text-[11px] text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-800 select-all overflow-x-auto">
-              keytool -genkey -v -keystore release.keystore -alias forge-key -keyalg RSA -keysize 2048 -validity 10000
+              keytool -genkey -v -keystore app-release.keystore -alias forge-release-key -keyalg RSA -keysize 4096 -sigalg SHA384withRSA -validity 10000
             </div>
 
             <ul className="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-400 text-[11px]">
               <li>When prompted, type a secure password/PIN (at least 6 characters).</li>
               <li>Fill in your first and last name / organization, then type <code className="font-mono text-blue-600 dark:text-blue-400">yes</code> to confirm.</li>
-              <li>A <code className="font-mono text-slate-800 dark:text-slate-200">release.keystore</code> file will appear in your current directory. Upload it into Ex-Compiler.</li>
+              <li>An <code className="font-mono text-slate-800 dark:text-slate-200">app-release.keystore</code> file signed with <code className="font-mono text-blue-600 dark:text-blue-400">SHA384withRSA</code> will appear in your current directory. Upload it into Ex-Compiler.</li>
             </ul>
           </div>
 
@@ -102,10 +102,10 @@ export const PinGuideModal: React.FC<PinGuideModalProps> = ({ isOpen, onClose })
           {/* Section 3: GitHub Actions Matrix PAT */}
           <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
             <div className="flex items-center justify-between text-blue-600 dark:text-blue-400 font-bold">
-              <span>3. GitHub Personal Access Token (PAT)</span>
+              <span>3. GitHub Personal Access Token (PAT) & Troubleshooting</span>
             </div>
             <p className="text-slate-600 dark:text-slate-400 text-[11px]">
-              In <strong className="text-slate-900 dark:text-slate-200">GitHub &gt; Settings &gt; Developer settings &gt; Personal access tokens</strong>, generate a token with <code className="font-mono text-blue-600 dark:text-blue-300">repo</code> and <code className="font-mono text-blue-600 dark:text-blue-300">workflow</code> permissions to allow native desktop matrix builds (Windows, macOS, Linux).
+              In <strong className="text-slate-900 dark:text-slate-200">GitHub &gt; Settings &gt; Developer settings &gt; Personal access tokens</strong>, generate a classic token with <code className="font-mono text-blue-600 dark:text-blue-300">repo</code> and <code className="font-mono text-blue-600 dark:text-blue-300">workflow</code> scopes (or a fine-grained PAT with <em>Actions</em> and <em>Contents</em> read/write access). If connection tests return <strong>404</strong>, verify the <code className="font-mono">owner/repo</code> path exists and isn&apos;t private without <code className="font-mono">repo</code> scope; if <strong>401/403</strong>, verify token expiration and SAML SSO authorization.
             </p>
           </div>
 

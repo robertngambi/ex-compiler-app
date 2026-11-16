@@ -71,6 +71,43 @@ async function startServer() {
     }
   });
 
+  // API Route: GitHub Actions Artifact Proxy (Bypasses S3 Redirect CORS)
+  app.get('/api/github/artifact', async (req, res) => {
+    try {
+      const { repo, artifactId, token } = req.query;
+      if (!repo || !artifactId || !token) {
+        return res.status(400).json({ error: 'Missing repo, artifactId, or token parameter' });
+      }
+
+      const cleanRepo = String(repo).trim();
+      const cleanToken = String(token).trim();
+      const cleanArtifactId = String(artifactId).trim();
+
+      const ghRes = await fetch(`https://api.github.com/repos/${cleanRepo}/actions/artifacts/${cleanArtifactId}/zip`, {
+        headers: {
+          Authorization: `Bearer ${cleanToken}`,
+          Accept: 'application/vnd.github.v3+json',
+          'User-Agent': 'Ex-Compiler-Desktop-Suite',
+        },
+      });
+
+      if (!ghRes.ok) {
+        return res.status(ghRes.status).json({ error: `GitHub API error: ${ghRes.statusText}` });
+      }
+
+      const arrayBuffer = await ghRes.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="artifact-${cleanArtifactId}.zip"`);
+      res.setHeader('Content-Length', buffer.length);
+      return res.send(buffer);
+    } catch (err: any) {
+      console.error('API /api/github/artifact error:', err);
+      res.status(500).json({ error: err.message || 'Failed to download GitHub artifact' });
+    }
+  });
+
   // Health check
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', engine: 'Ex-Compiler Native Toolchain v1.0' });

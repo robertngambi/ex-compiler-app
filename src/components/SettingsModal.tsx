@@ -11,7 +11,7 @@ import {
   Server,
   CheckCircle2
 } from 'lucide-react';
-import { BuildOptions } from '../types';
+import { BuildOptions, ForgeSettings } from '../types';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -22,6 +22,7 @@ interface SettingsModalProps {
   onThemeChange: (theme: 'dark' | 'light') => void;
   onOpenDeveloperModal: () => void;
   onOpenWorkflow: () => void;
+  settings: ForgeSettings;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -33,6 +34,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onThemeChange,
   onOpenDeveloperModal,
   onOpenWorkflow,
+  settings,
 }) => {
   if (!isOpen) return null;
 
@@ -177,23 +179,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* GitHub Matrix Runner */}
-              <div className={`p-2.5 sm:p-3 rounded-xl border flex flex-col xs:flex-row sm:flex-row items-start sm:items-center justify-between gap-2 ${
+              <div className={`p-2.5 sm:p-3 rounded-xl border flex flex-col gap-2 ${
                 isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'
               }`}>
-                <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-                  <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                  <div className="min-w-0">
-                    <span className="text-xs font-bold block text-slate-800 dark:text-slate-200 truncate">
-                      GitHub Matrix (Desktop)
-                    </span>
-                    <span className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 font-mono block truncate">
-                      windows-latest · macos-14 · ubuntu-22.04
-                    </span>
+                <div className="flex flex-col xs:flex-row sm:flex-row items-start sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                    <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      settings.githubPatConfigured ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                    }`} />
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold block text-slate-800 dark:text-slate-200 truncate">
+                        GitHub Matrix (Desktop: .exe, .dmg, .AppImage)
+                      </span>
+                      <span className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 font-mono block truncate">
+                        windows-latest · macos-14 · ubuntu-22.04
+                      </span>
+                    </div>
                   </div>
+                  <span className={`text-[9px] sm:text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                    settings.githubPatConfigured
+                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                      : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
+                  }`}>
+                    {settings.githubPatConfigured ? 'PAT Connected' : 'PAT Required'}
+                  </span>
                 </div>
-                <span className="text-[9px] sm:text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shrink-0">
-                  Ready
-                </span>
+
+                <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 dark:border-slate-800/60 text-[11px]">
+                  <span className="text-slate-500 dark:text-slate-400 truncate font-mono text-[10px]">
+                    {settings.githubRepoTarget ? `Repo: ${settings.githubRepoTarget}` : 'Target repo: not linked'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenDeveloperModal();
+                    }}
+                    className="text-blue-600 dark:text-blue-400 hover:underline font-bold text-[11px] shrink-0 cursor-pointer"
+                  >
+                    {settings.githubPatConfigured ? 'Edit PAT & Repo →' : 'Paste PAT & Link Repo →'}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

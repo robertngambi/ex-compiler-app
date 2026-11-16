@@ -59,6 +59,9 @@ export interface Artifact {
   downloadUrl: string;
   permalink: string;
   signed: boolean;
+  signatureAlgorithm?: string;
+  keystoreAlias?: string;
+  keystoreName?: string;
   buildProfile: BuildProfile;
   checksum: string;
   createdAt: string;
@@ -81,18 +84,19 @@ export interface ProjectAnalysis {
   packageId?: string;
   version?: string;
   extractedIconUrl?: string;
-  uploadedAssets?: Record<string, string>;
 }
 
 export interface ForgeSettings {
   androidKeystoreUploaded: boolean;
   androidKeyAlias: string;
   androidKeystoreName: string;
+  androidKeystoreSigAlg: string;
   appleTeamId: string;
   appleP8Configured: boolean;
   appleKeyId: string;
   appleIssuerId: string;
   githubPatConfigured: boolean;
+  githubPat?: string;
   githubRepoTarget: string;
   customWebhookUrl: string;
 }

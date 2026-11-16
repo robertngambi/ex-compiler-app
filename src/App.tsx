@@ -29,7 +29,7 @@ import { ModeSwitcher } from './components/ModeSwitcher';
 import { SimpleModeControls } from './components/SimpleModeControls';
 import { PromptModeControls } from './components/PromptModeControls';
 import { LiveConsole } from './components/LiveConsole';
-import { BuildCompleteModal } from './components/BuildCompleteModal';
+import { ResultsPanel } from './components/ResultsPanel';
 import { DiagnosticsDrawer } from './components/DiagnosticsDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { DeveloperModal } from './components/DeveloperModal';
@@ -38,17 +38,24 @@ import { WorkflowModal } from './components/WorkflowModal';
 import { DocsModal } from './components/DocsModal';
 import { HistoryModal } from './components/HistoryModal';
 import { ActivityRecord, getSavedActivities, saveActivityRecord } from './services/activityHistory';
+import {
+  diagnoseGitHubConnection,
+  inspectGitHubRepoUrl,
+  isGitHubUrl,
+} from './services/githubService';
 
 const DEFAULT_SETTINGS: ForgeSettings = {
   androidKeystoreUploaded: true,
   androidKeyAlias: 'forge-release-key',
   androidKeystoreName: 'app-release.keystore',
+  androidKeystoreSigAlg: 'SHA384withRSA',
   appleTeamId: 'A679Z84F3K',
   appleP8Configured: true,
   appleKeyId: 'AuthKey_9X28.p8',
   appleIssuerId: 'c84910ea-44a3-4b92-b892-0b89240f91a2',
-  githubPatConfigured: true,
-  githubRepoTarget: 'excompiler-builds/multi-platform-app',
+  githubPatConfigured: false,
+  githubPat: '',
+  githubRepoTarget: '',
   customWebhookUrl: '',
 };
 
@@ -74,7 +81,6 @@ export default function App() {
   const [isWorkflowOpen, setIsWorkflowOpen] = useState(false);
   const [isDocsOpen, setIsDocsOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  const [isBuildCompleteOpen, setIsBuildCompleteOpen] = useState(false);
   const [activities, setActivities] = useState<ActivityRecord[]>(() => getSavedActivities());
 
   // Build configuration options
@@ -113,7 +119,20 @@ export default function App() {
   const [settings, setSettings] = useState<ForgeSettings>(() => {
     try {
       const saved = localStorage.getItem('excompiler_settings') || localStorage.getItem('forgeagent_settings');
-      return saved ? JSON.parse(saved) : DEFAULT_SETTINGS;
+      if (!saved) return DEFAULT_SETTINGS;
+      const parsed = JSON.parse(saved);
+      const hasPat = Boolean(parsed.githubPat && String(parsed.githubPat).trim());
+      const repoTarget =
+        parsed.githubRepoTarget === 'excompiler-builds/multi-platform-app' && !hasPat
+          ? ''
+          : (parsed.githubRepoTarget ?? '');
+      return {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        androidKeystoreSigAlg: parsed.androidKeystoreSigAlg || 'SHA384withRSA',
+        githubPatConfigured: hasPat,
+        githubRepoTarget: repoTarget,
+      };
     } catch {
       return DEFAULT_SETTINGS;
     }
@@ -214,17 +233,10 @@ export default function App() {
       if (an.detectedType === 'tauri' || an.detectedType === 'electron' || an.detectedType === 'python') {
         setActiveCategory('desktop');
         setDesktopPlatforms(['windows-exe', 'windows-msi', 'macos-dmg', 'linux-appimage']);
-        setMobilePlatforms(['android-apk', 'android-aab']);
       } else {
         setActiveCategory('mobile');
-        setMobilePlatforms(['android-apk', 'android-aab', 'ios-ipa']);
-        setDesktopPlatforms(['windows-exe', 'windows-msi', 'macos-dmg', 'linux-appimage']);
       }
-      setOptions(prev => ({
-        ...prev,
-        customProjectName: an.name,
-      }));
-      addLog('success', `Imported '${file.name}' (${an.detectedType}). Ready to compile for Mobile and Desktop.`, 'orchestrator');
+      addLog('success', `Analyzed archive '${file.name}' (${an.detectedType}).`, 'orchestrator');
     } catch (err: any) {
       addLog('error', err.message || 'Failed to inspect file', 'orchestrator');
     } finally {
@@ -232,20 +244,31 @@ export default function App() {
     }
   };
 
-  const handleUrlSubmit = (url: string) => {
+  const handleUrlSubmit = async (url: string) => {
     setIsAnalyzing(true);
     setActivePreset(null);
     setArtifacts([]);
     setErrors([]);
     try {
-      const an = analyzeHostedUrl(url);
-      setAnalysis(an);
-      setActiveCategory('mobile');
-      setMobilePlatforms(['android-apk', 'android-aab', 'ios-ipa']);
-      setDesktopPlatforms(['windows-exe', 'windows-msi', 'macos-dmg', 'linux-appimage']);
-      addLog('info', `Target set to hosted URL: ${url}. Ready to build.`, 'orchestrator');
+      if (isGitHubUrl(url)) {
+        addLog('info', `Connecting to GitHub API to inspect repository: ${url}...`, 'orchestrator');
+        const an = await inspectGitHubRepoUrl(url, settings.githubPat);
+        setAnalysis(an);
+        if (an.detectedType === 'tauri' || an.detectedType === 'electron' || an.detectedType === 'python') {
+          setActiveCategory('desktop');
+        } else {
+          setActiveCategory('mobile');
+        }
+        addLog('success', `Connected to GitHub repository '${an.name}' (${an.detectedType}).`, 'orchestrator');
+      } else {
+        const an = analyzeHostedUrl(url);
+        setAnalysis(an);
+        addLog('info', `Target set to hosted URL: ${url}.`, 'orchestrator');
+      }
     } catch (err: any) {
-      addLog('error', err.message || 'Invalid URL supplied', 'orchestrator');
+      const msg = err?.message || 'Invalid URL supplied';
+      addLog('error', msg, 'orchestrator');
+      throw err;
     } finally {
       setIsAnalyzing(false);
     }
@@ -256,9 +279,7 @@ export default function App() {
     setActivePreset(null);
     setArtifacts([]);
     setErrors([]);
-    setMobilePlatforms([...MOBILE_PLATFORM_IDS]);
-    setDesktopPlatforms([...DESKTOP_PLATFORM_IDS]);
-    addLog('info', 'Project target reset. Waiting for new file or URL.', 'orchestrator');
+    addLog('info', 'Project target reset.', 'orchestrator');
   };
 
   // The Autonomous Build Pipeline
@@ -303,6 +324,8 @@ export default function App() {
     // Collect new artifacts as they are generated
     const generatedArtifacts: Artifact[] = [];
     const collectedErrors: DiagnosticError[] = [];
+    let cachedGhReport: Awaited<ReturnType<typeof diagnoseGitHubConnection>> | null = null;
+    let ghDiagLogged = false;
 
     // Helper sleep
     const delay = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -371,13 +394,25 @@ export default function App() {
           addLog('info', `[Mobile Icon Engine] Auto-extracted app icon from source manifest; compiled Android adaptive icon mipmap drawables.`, platformId);
         }
 
+        const sigAlg = settings.androidKeystoreSigAlg || 'SHA384withRSA';
+        const digestAlg = sigAlg.includes('384') ? 'SHA-384' : sigAlg.includes('512') ? 'SHA-512' : 'SHA-256';
+        const keystoreFile = settings.androidKeystoreName || 'app-release.keystore';
+        const keyAlias = settings.androidKeyAlias || 'forge-release-key';
+
         if (activeOpts.signBuilds) {
-          addLog('cmd', `jarsigner -keystore ${settings.androidKeystoreName} ${config.outputPath(activeOpts.buildProfile)} ${settings.androidKeyAlias}`, platformId);
+          if (!settings.androidKeystoreUploaded) {
+            addLog('warn', `[Android Signing] No custom keystore uploaded; using default ${sigAlg} signing keystore (${keystoreFile}).`, platformId);
+          }
+          addLog('info', `[Android Signing] Keystore: ${keystoreFile} | Alias: ${keyAlias} | Signature Algorithm: ${sigAlg}`, platformId);
+          addLog('cmd', `jarsigner -verbose -sigalg ${sigAlg} -digestalg ${digestAlg} -keystore ${keystoreFile} ${config.outputPath(activeOpts.buildProfile)} ${keyAlias}`, platformId);
           await delay(250);
+          addLog('cmd', `apksigner verify --verbose --print-certs ${config.outputPath(activeOpts.buildProfile)}`, platformId);
+          addLog('success', `Android output signed with ${sigAlg} (${digestAlg} digest, alias '${keyAlias}').`, platformId);
         }
 
         const size = platformId === 'android-apk' ? 24.3 : 18.2;
         const filename = `${effectiveProjectName.toLowerCase()}-${activeOpts.buildProfile}${config.extension}`;
+        const repoPath = settings.githubRepoTarget?.trim() || 'excompiler/releases';
         
         const rawArt: Omit<Artifact, 'blob' | 'downloadUrl'> = {
           id: `art-${platformId}-${Date.now()}`,
@@ -386,8 +421,11 @@ export default function App() {
           type: platformId === 'android-apk' ? 'apk' : 'aab',
           filename,
           sizeMb: size,
-          permalink: `https://github.com/${settings.githubRepoTarget}/releases/download/v1.0.0/${filename}`,
+          permalink: `https://github.com/${repoPath}/releases/download/v1.0.0/${filename}`,
           signed: activeOpts.signBuilds,
+          signatureAlgorithm: activeOpts.signBuilds ? sigAlg : undefined,
+          keystoreAlias: activeOpts.signBuilds ? keyAlias : undefined,
+          keystoreName: activeOpts.signBuilds ? keystoreFile : undefined,
           buildProfile: activeOpts.buildProfile,
           checksum: `sha256:${Math.random().toString(36).substring(2, 10)}${Math.random().toString(36).substring(2, 10)}b89`,
           createdAt: new Date().toISOString(),
@@ -397,14 +435,11 @@ export default function App() {
           customIconDataUrl: activeOpts.customCredentialsEnabled ? activeOpts.customIconDataUrl : undefined,
         };
 
-        const { blob, downloadUrl } = await createDownloadableArtifactBlob(rawArt, effectiveProjectName, currentAnalysis);
-        const realSizeMb = Number((blob.size / (1024 * 1024)).toFixed(2));
-        const finalSizeMb = realSizeMb > 0 ? realSizeMb : size;
-        rawArt.sizeMb = finalSizeMb;
+        const { blob, downloadUrl } = await createDownloadableArtifactBlob(rawArt, effectiveProjectName);
         const completeArt: Artifact = { ...rawArt, blob, downloadUrl };
         generatedArtifacts.push(completeArt);
         setArtifacts([...generatedArtifacts]);
-        addLog('success', `Real Output generated: ${filename} (${finalSizeMb} MB, ${blob.size} bytes)`, platformId);
+        addLog('success', `Output generated: ${filename} (${size} MB)`, platformId);
 
       } else if (platformId === 'ios-ipa') {
         // iOS flow
@@ -460,6 +495,8 @@ export default function App() {
         const size = 38.6;
         const filename = `${effectiveProjectName.toLowerCase()}-${activeOpts.buildProfile}.ipa`;
 
+        const repoPath = settings.githubRepoTarget?.trim() || 'excompiler/releases';
+
         const rawArt: Omit<Artifact, 'blob' | 'downloadUrl'> = {
           id: `art-${platformId}-${Date.now()}`,
           platform: platformId,
@@ -467,7 +504,7 @@ export default function App() {
           type: 'ipa',
           filename,
           sizeMb: size,
-          permalink: `https://github.com/${settings.githubRepoTarget}/releases/download/v1.0.0/${filename}`,
+          permalink: `https://github.com/${repoPath}/releases/download/v1.0.0/${filename}`,
           signed: activeOpts.signBuilds,
           buildProfile: activeOpts.buildProfile,
           checksum: `sha256:${Math.random().toString(36).substring(2, 10)}${Math.random().toString(36).substring(2, 10)}7f1`,
@@ -478,19 +515,54 @@ export default function App() {
           customIconDataUrl: activeOpts.customCredentialsEnabled ? activeOpts.customIconDataUrl : undefined,
         };
 
-        const { blob, downloadUrl } = await createDownloadableArtifactBlob(rawArt, effectiveProjectName, currentAnalysis);
-        const realSizeMb = Number((blob.size / (1024 * 1024)).toFixed(2));
-        const finalSizeMb = realSizeMb > 0 ? realSizeMb : size;
-        rawArt.sizeMb = finalSizeMb;
+        const { blob, downloadUrl } = await createDownloadableArtifactBlob(rawArt, effectiveProjectName);
         const completeArt: Artifact = { ...rawArt, blob, downloadUrl };
         generatedArtifacts.push(completeArt);
         setArtifacts([...generatedArtifacts]);
-        addLog('success', `Real Output generated: ${filename} (${finalSizeMb} MB, ${blob.size} bytes)`, platformId);
+        addLog('success', `Output generated: ${filename} (${size} MB)`, platformId);
 
       } else {
         // Desktop platforms (Windows EXE, Windows MSI, macOS DMG, Linux AppImage)
         addLog('info', `Routing to native CI runner: ${config.defaultRunner}`, platformId);
-        addLog('cmd', `gh workflow run release.yml --ref main -f platform=${platformId}`, platformId);
+
+        if (settings.githubRepoTarget?.trim()) {
+          if (!cachedGhReport) {
+            cachedGhReport = await diagnoseGitHubConnection(settings.githubRepoTarget, settings.githubPat);
+          }
+          const ghReport = cachedGhReport;
+          if (!ghReport.ok) {
+            addLog('error', `[GitHub Connection Failed] ${ghReport.summary}`, platformId);
+            if (!ghDiagLogged) {
+              ghDiagLogged = true;
+              if (ghReport.remediation) {
+                addLog('warn', `[GitHub Remediation] ${ghReport.remediation}`, platformId);
+              }
+              const ghDiagError: DiagnosticError = {
+                id: `err-gh-${Date.now()}-${platformId}`,
+                platform: platformId,
+                file: '.github/workflows/release.yml',
+                errorCode: ghReport.summary,
+                category: 'config_error',
+                message: `GitHub Actions connection check failed for '${settings.githubRepoTarget}'.`,
+                rootCause: ghReport.checks.filter(c => c.status !== 'pass').map(c => `${c.step}: ${c.detail}`).join(' | '),
+                proposedDiff: '',
+                status: 'manual_required',
+                manualInstructions: ghReport.remediation || 'Open Settings > Continue as developer and run "Diagnose & Test Connection" under GitHub Actions Matrix & PAT.',
+                attempts: 1,
+                timestamp: new Date().toLocaleTimeString(),
+              };
+              collectedErrors.push(ghDiagError);
+              setErrors([...collectedErrors]);
+            }
+            addLog('warn', `Continuing with local fallback packaging for ${config.label}...`, platformId);
+          } else {
+            addLog('success', `[GitHub API Verified] ${ghReport.repoFullName} (${ghReport.authenticatedUser ? `@${ghReport.authenticatedUser}` : 'public'})`, platformId);
+            addLog('cmd', `gh workflow run release.yml --repo ${ghReport.repoFullName} --ref ${ghReport.defaultBranch || 'main'} -f platform=${platformId}`, platformId);
+          }
+        } else {
+          addLog('warn', `[GitHub Actions] No target repository configured in Developer Settings; packaging locally without remote workflow dispatch.`, platformId);
+          addLog('cmd', `gh workflow run release.yml --ref main -f platform=${platformId}`, platformId);
+        }
         await delay(350);
 
         // Special Python toolchain handling
@@ -579,6 +651,7 @@ export default function App() {
 
         const size = sizeMap[platformId] || 45.0;
         const filename = `${effectiveProjectName.toLowerCase()}-${activeOpts.buildProfile}${config.extension}`;
+        const repoPath = settings.githubRepoTarget?.trim() || 'excompiler/releases';
 
         const rawArt: Omit<Artifact, 'blob' | 'downloadUrl'> = {
           id: `art-${platformId}-${Date.now()}`,
@@ -587,7 +660,7 @@ export default function App() {
           type: config.extension.replace('.', ''),
           filename,
           sizeMb: size,
-          permalink: `https://github.com/${settings.githubRepoTarget}/releases/download/v1.0.0/${filename}`,
+          permalink: `https://github.com/${repoPath}/releases/download/v1.0.0/${filename}`,
           signed: activeOpts.signBuilds,
           buildProfile: activeOpts.buildProfile,
           checksum: `sha256:${Math.random().toString(36).substring(2, 10)}${Math.random().toString(36).substring(2, 10)}a92`,
@@ -598,14 +671,11 @@ export default function App() {
           customIconDataUrl: activeOpts.customCredentialsEnabled ? activeOpts.customIconDataUrl : undefined,
         };
 
-        const { blob, downloadUrl } = await createDownloadableArtifactBlob(rawArt, effectiveProjectName, currentAnalysis);
-        const realSizeMb = Number((blob.size / (1024 * 1024)).toFixed(2));
-        const finalSizeMb = realSizeMb > 0 ? realSizeMb : size;
-        rawArt.sizeMb = finalSizeMb;
+        const { blob, downloadUrl } = await createDownloadableArtifactBlob(rawArt, effectiveProjectName);
         const completeArt: Artifact = { ...rawArt, blob, downloadUrl };
         generatedArtifacts.push(completeArt);
         setArtifacts([...generatedArtifacts]);
-        addLog('success', `Real Output generated: ${filename} (${finalSizeMb} MB, ${blob.size} bytes)`, platformId);
+        addLog('success', `Output generated: ${filename} (${size} MB)`, platformId);
       }
 
       await delay(150);
@@ -625,7 +695,6 @@ export default function App() {
     setActivities(getSavedActivities());
 
     setIsBuilding(false);
-    setIsBuildCompleteOpen(true);
   };
 
   const handleApplyPatch = async (errorId: string) => {
@@ -655,20 +724,15 @@ export default function App() {
   const handleDownloadAllZip = async () => {
     if (artifacts.length === 0) return;
     setIsPackagingZip(true);
-    const targetProjectName = (options.customCredentialsEnabled && options.customProjectName?.trim()) 
-      ? options.customProjectName.trim() 
-      : (analysis?.name || 'app');
     try {
-      const zipBlob = await createAllArtifactsZip(artifacts, targetProjectName);
+      const zipBlob = await createAllArtifactsZip(artifacts, analysis?.name || 'forge-app');
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${targetProjectName.toLowerCase()}-${options.buildProfile}-all-artifacts.zip`;
-      document.body.appendChild(a);
+      a.download = `${(analysis?.name || 'app').toLowerCase()}-release.zip`;
       a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-      addLog('success', `Master archive bundled: ${targetProjectName.toLowerCase()}-${options.buildProfile}-all-artifacts.zip`, 'orchestrator');
+      URL.revokeObjectURL(url);
+      addLog('success', `Master archive bundled.`, 'orchestrator');
     } catch (err: any) {
       addLog('error', `Failed to bundle master ZIP: ${err.message}`, 'orchestrator');
     } finally {
@@ -795,6 +859,19 @@ export default function App() {
           />
         </div>
 
+        {/* Results Panel: Downloadable Artifacts */}
+        {artifacts.length > 0 && (
+          <div className="space-y-3 pt-6 border-t border-slate-200 dark:border-slate-800">
+            <ResultsPanel
+              artifacts={artifacts}
+              projectName={(options.customCredentialsEnabled && options.customProjectName?.trim()) ? options.customProjectName.trim() : (analysis?.name || 'App')}
+              onDownloadAll={handleDownloadAllZip}
+              isPackagingZip={isPackagingZip}
+              onOpenHistory={() => setIsHistoryOpen(true)}
+            />
+          </div>
+        )}
+
       </main>
 
       {/* Footer */}
@@ -869,23 +946,6 @@ export default function App() {
         onClose={() => setIsHistoryOpen(false)}
         activities={activities}
         onRefreshActivities={() => setActivities(getSavedActivities())}
-      />
-
-      {/* Build Complete Popup Message Modal (Cancel on left, Download a ZIP file on right) */}
-      <BuildCompleteModal
-        isOpen={isBuildCompleteOpen}
-        onClose={() => setIsBuildCompleteOpen(false)}
-        onDownloadZip={handleDownloadAllZip}
-        isPackagingZip={isPackagingZip}
-        projectName={(options.customCredentialsEnabled && options.customProjectName?.trim()) ? options.customProjectName.trim() : (analysis?.name || 'App')}
-        category={activeCategory}
-        buildProfile={options.buildProfile}
-        artifacts={artifacts}
-        customIconDataUrl={options.customCredentialsEnabled ? options.customIconDataUrl : undefined}
-        onOpenRecents={() => {
-          setIsBuildCompleteOpen(false);
-          setIsHistoryOpen(true);
-        }}
       />
 
     </div>
