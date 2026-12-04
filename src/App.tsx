@@ -908,6 +908,7 @@ export default function App() {
         onThemeChange={setTheme}
         onOpenDeveloperModal={() => setIsDeveloperOpen(true)}
         onOpenWorkflow={() => setIsWorkflowOpen(true)}
+        settings={settings}
       />
 
       {/* Developer Configuration Modal (API Keys, Keystores, Apple credentials & PIN Guide) */}
